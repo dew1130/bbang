@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>빵빵 홈트</title>
+<link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#fff6e6;--card:#fffdf8;--ink:#5a3b24;--line:#f0d9b5;--btn:#e9973f}
+@media(prefers-color-scheme:dark){:root{--bg:#2a1f18;--card:#382a20;--ink:#fbe9cf;--line:#5b4432}}
+body{margin:0 auto;max-width:480px;padding:16px;background:var(--bg);color:var(--ink);font-family:Jua,sans-serif}
+h1{text-align:center;margin:8px 0}
+.card{background:var(--card);border:2px solid var(--line);border-radius:22px;padding:14px;margin:12px 0}
+button,input,select,.video{font:inherit;border-radius:14px;border:2px solid var(--line);padding:9px 12px;background:var(--card);color:var(--ink)}
+.main,.video{display:block;width:100%;box-sizing:border-box;margin-top:8px;background:var(--btn);color:#fff;border:0;text-align:center;text-decoration:none;font-size:18px}
+.row{display:flex;gap:6px;align-items:center}.row input,.row select{flex:1;min-width:0}
+.tray{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;text-align:center;font-size:12px}
+.tray svg{width:100%}
+.log{border-top:2px dashed var(--line);padding:8px 0}.log small{display:block;margin:4px 0}
+.log button{padding:3px 9px;font-size:13px}
+</style>
+</head>
+<body>
+<h1>🥐 빵빵 홈트 🍞</h1>
+<p style="text-align:center;margin:0">하루 10분, 일주일에 빵 5개 굽기!</p>
+<a class="video" id="video" target="_blank" rel="noopener">▶️ 오늘의 10분 홈트</a>
+
+<div class="card">
+  <div class="row"><select id="me" aria-label="내 이름"></select><button id="add">＋ 친구</button></div>
+  <div class="row" style="margin-top:8px"><input id="memo" placeholder="한 줄 메모 (선택)" maxlength="60"></div>
+  <button class="main" id="bake">오늘 빵 굽기! 🔥</button>
+</div>
+
+<div class="row" style="justify-content:space-between"><button id="prev">◀</button><span id="week"></span><button id="next">▶</button></div>
+<div id="trays"></div>
+<div class="card"><b>📝 빵집 게시판</b><div id="feed"></div></div>
+<p id="status" style="font-size:13px;text-align:center"></p>
+
+<script type="module">
+// ① 정해둔 운동 영상 주소
+const VIDEO_URL = "";
+// 저장소 설정 (포도송이와 같은 Firebase 프로젝트)
+const firebaseConfig = {apiKey:'AIzaSyAs-9ZwDRJhoTYmFiGBRrhG8ulR2uvMnfo',authDomain:'podosongi.firebaseapp.com',projectId:'podosongi',appId:'1:969920397515:web:8113447f106d0c20661b4e'};
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let members={}, logs={}, offset=0, uid="me", save;
+
+// 저장: Firebase 설정이 없으면 이 기기에만 저장(미리보기)
+function local(){
+  let d={m:{},l:{}};
+  try{d=JSON.parse(localStorage.getItem('bbang'))||d}catch(e){}
+  members=d.m; logs=d.l;
+  save=(kind,id,v)=>{const t=kind==='m'?members:logs; v?t[id]=v:delete t[id];
+    try{localStorage.setItem('bbang',JSON.stringify({m:members,l:logs}))}catch(e){} render()};
+  $('#status').textContent='미리보기 모드: 아직 친구들과 공유되지 않아요';
+  render();
+}
+async function cloud(){
+  const v='https://www.gstatic.com/firebasejs/10.12.2/firebase-';
+  const {initializeApp}=await import(v+'app.js');
+  const {getAuth,signInAnonymously}=await import(v+'auth.js');
+  const F=await import(v+'firestore.js');
+  const app=initializeApp(firebaseConfig), db=F.getFirestore(app);
+  uid=(await signInAnonymously(getAuth(app))).user.uid;
+  const fail=()=>$('#status').textContent='저장소 연결에 실패했어요. Firestore 규칙을 확인해주세요.';
+  const col={m:'bbang_members',l:'bbang_logs'};
+  save=(k,id,val)=>(val?F.setDoc(F.doc(db,col[k],id),val):F.deleteDoc(F.doc(db,col[k],id))).catch(fail);
+  for(const k of ['m','l']) F.onSnapshot(F.collection(db,col[k]),s=>{
+    const o={}; s.forEach(d=>o[d.id]=d.data()); k==='m'?members=o:logs=o; render();
+  },fail);
+}
+
+// 얼굴 있는 빵 3종
+const SHAPES=[
+ ['#f3c77d','M10 24C-2 4 62 4 50 24V50H10Z'],           // 식빵
+ ['#e8a552','M4 42C4 6 56 6 56 42Q30 54 4 42Z'],        // 모닝빵
+ ['#f6dc6b','M30 8C62 8 62 52 30 52S-2 8 30 8Z']        // 메론빵
+];
+function bread(i,on){
+  const [fill,d]=SHAPES[i%3];
+  return `<svg viewBox="0 0 60 60" role="img" aria-label="${on?'구운 빵':'빈 자리'}"><path d="${d}" fill="${on?fill:'none'}" stroke="${on?'#a86a2c':'var(--line)'}" stroke-width="2.5" ${on?'':'stroke-dasharray="4 4"'}/>${on?'<g fill="#5a3b24"><circle cx="22" cy="31" r="2.5"/><circle cx="38" cy="31" r="2.5"/></g><path d="M26 36q4 5 8 0" fill="none" stroke="#5a3b24" stroke-width="2"/><g fill="#f28b82" opacity=".7"><circle cx="16" cy="37" r="3.5"/><circle cx="44" cy="37" r="3.5"/></g>':''}</svg>`;
+}
+const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+
+function render(){
+  const mine=$('#me').value||(()=>{try{return localStorage.getItem('bbang-me')}catch(e){}})();
+  $('#me').innerHTML=Object.keys(members).map(n=>`<option>${esc(n)}</option>`).join('')||'<option value="">친구를 추가해주세요</option>';
+  if(members[mine]) $('#me').value=mine;
+
+  const mon=new Date(); mon.setDate(mon.getDate()-((mon.getDay()+6)%7)+offset*7);
+  const sun=new Date(mon); sun.setDate(mon.getDate()+6);
+  const a=ymd(mon), b=ymd(sun), month=ymd(new Date()).slice(0,7);
+  $('#week').textContent=`${a.slice(5).replace('-','/')} ~ ${b.slice(5).replace('-','/')}`;
+
+  const all=Object.entries(logs);
+  $('#trays').innerHTML=Object.keys(members).map(n=>{
+    const w=all.map(e=>e[1]).filter(l=>l.name===n&&l.date>=a&&l.date<=b).sort((x,y)=>x.date.localeCompare(y.date));
+    const total=all.filter(([,l])=>l.name===n&&l.date.startsWith(month)).length;
+    const slots=[0,1,2,3,4].map(i=>`<div>${bread(i,w[i])}${w[i]?'일월화수목금토'[new Date(w[i].date+'T00:00').getDay()]:'·'}</div>`).join('');
+    return `<div class="card"><b>${esc(n)}</b> ${w.length>=5?'👑 빵 한 판 완성!':`${w.length}/5`} <small>· 이번 달 ${total}개</small><div class="tray">${slots}</div></div>`;
+  }).join('');
+
+  $('#feed').innerHTML=all.sort((x,y)=>y[1].date.localeCompare(x[1].date)).slice(0,15).map(([id,l])=>
+    `<div class="log"><b>${esc(l.name)}</b> ${l.date.slice(5)} ${esc(l.memo||'빵 구웠어요!')}
+    ${(l.replies||[]).map(r=>`<small>↳ ${esc(r.name)}: ${esc(r.text)}</small>`).join('')}
+    <div><button data-like="${esc(id)}">👍 ${(l.likes||[]).length}</button> <button data-reply="${esc(id)}">답글</button></div></div>`).join('')||'<p>아직 구운 빵이 없어요</p>';
+}
+
+if(VIDEO_URL) $('#video').href=VIDEO_URL; else $('#video').hidden=true;
+$('#me').onchange=e=>{try{localStorage.setItem('bbang-me',e.target.value)}catch(x){}};
+$('#prev').onclick=()=>{offset--;render()};
+$('#next').onclick=()=>{offset++;render()};
+
+// 입력창 (팝업 대신 메모칸 재사용)
+let replyTo=null;
+$('#add').onclick=()=>{
+  const n=$('#memo').value.trim().replace(/\//g,'').slice(0,10);
+  if(!n){$('#memo').placeholder='여기에 이름을 쓰고 ＋친구를 눌러요';$('#memo').focus();return}
+  save('m',n,{name:n}); $('#memo').value='';
+};
+$('#bake').onclick=()=>{
+  const name=$('#me').value, text=$('#memo').value.trim();
+  if(replyTo){
+    const l=logs[replyTo];
+    if(l&&name&&text) save('l',replyTo,{...l,replies:[...(l.replies||[]),{name,text}]});
+    replyTo=null; $('#bake').textContent='오늘 빵 굽기! 🔥';
+  }else{
+    if(!name) return;
+    const date=ymd(new Date()), id=`${name}_${date}`;
+    if(logs[id]){$('#status').textContent='오늘 빵은 이미 구웠어요 🍞';return}
+    save('l',id,{name,date,memo:text,likes:[],replies:[]});
+  }
+  $('#memo').value='';
+};
+$('#feed').onclick=e=>{
+  const {like,reply}=e.target.dataset;
+  if(like){const l=logs[like], s=new Set(l.likes||[]); s.has(uid)?s.delete(uid):s.add(uid); save('l',like,{...l,likes:[...s]})}
+  if(reply){replyTo=reply; $('#bake').textContent='답글 남기기 💬'; $('#memo').focus(); $('#memo').scrollIntoView({block:'center'})}
+};
+
+firebaseConfig?cloud():local();
+</script>
+</body>
+</html>
